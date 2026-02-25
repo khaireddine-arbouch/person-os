@@ -1,0 +1,219 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum SessionStatus {
+  DRAFT
+  COMPLETED
+  ABANDONED
+}
+
+enum QuestionType {
+  LIKERT
+  MC_SINGLE
+  MC_MULTI
+  TRADE_OFF
+  RANKING
+  OPEN_ENDED
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  users     User[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  passwordHash   String?   @map("password_hash")
+  role           Role      @default(USER)
+  orgId          String?   @map("org_id")
+  emailVerified  DateTime? @map("email_verified")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization       Organization?       @relation(fields: [orgId], references: [id])
+  sessions           AssessmentSession[]
+  analyticsEvents    AnalyticsEvent[]
+
+  @@index([orgId])
+  @@map("users")
+}
+
+model AssessmentVersion {
+  id              String   @id @default(cuid())
+  version         String   @default("1.0")
+  title           String
+  description     String?
+  estimatedMinutes Int     @default(45) @map("estimated_minutes")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  tiers    Tier[]
+  sessions AssessmentSession[]
+
+  @@unique([version])
+  @@map("assessment_versions")
+}
+
+model Tier {
+  id                  String   @id @default(cuid())
+  assessmentVersionId String   @map("assessment_version_id")
+  number              Int
+  title               String
+  description         String?
+  order               Int      @default(0)
+
+  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id], onDelete: Cascade)
+  questions         Question[]
+
+  @@unique([assessmentVersionId, number])
+  @@map("tiers")
+}
+
+model Question {
+  id              String       @id @default(cuid())
+  tierId          String       @map("tier_id")
+  type            QuestionType
+  text            String
+  description     String?
+  order           Int          @default(0)
+  isRequired      Boolean      @default(true) @map("is_required")
+  isAttentionCheck Boolean     @default(false) @map("is_attention_check")
+  expectedAnswer  String?      @map("expected_answer")
+  scoringConfig   Json?        @map("scoring_config")
+  validationRule  String?      @map("validation_rule")
+  contradictsWith String?      @map("contradicts_with")
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  tier      Tier             @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  options   QuestionOption[]
+  responses Response[]
+
+  @@index([tierId])
+  @@map("questions")
+}
+
+model QuestionOption {
+  id         String @id @default(cuid())
+  questionId String @map("question_id")
+  text       String
+  value      String
+  order      Int    @default(0)
+  weight     Float  @default(0)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+  @@map("question_options")
+}
+
+model AssessmentSession {
+  id                  String        @id @default(cuid())
+  userId              String        @map("user_id")
+  assessmentVersionId String        @map("assessment_version_id")
+  status              SessionStatus @default(DRAFT)
+  currentTier         Int           @default(1) @map("current_tier")
+  currentQuestion     Int           @default(0) @map("current_question")
+  consentGiven        Boolean       @default(false) @map("consent_given")
+  startedAt           DateTime      @default(now()) @map("started_at")
+  completedAt         DateTime?     @map("completed_at")
+  lastActivityAt      DateTime      @default(now()) @map("last_activity_at")
+
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assessmentVersion AssessmentVersion @relation(fields: [assessmentVersionId], references: [id])
+  responses         Response[]
+  result            SessionResult?
+  shareLinks        ShareLink[]
+
+  @@index([userId])
+  @@index([assessmentVersionId])
+  @@map("assessment_sessions")
+}
+
+model Response {
+  id             String   @id @default(cuid())
+  sessionId      String   @map("session_id")
+  questionId     String   @map("question_id")
+  value          String
+  responseTimeMs Int?     @map("response_time_ms")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  session  AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question Question          @relation(fields: [questionId], references: [id])
+
+  @@unique([sessionId, questionId])
+  @@index([sessionId])
+  @@map("responses")
+}
+
+model SessionResult {
+  id        String   @id @default(cuid())
+  sessionId String   @unique @map("session_id")
+
+  executiveSummary    String?  @map("executive_summary")
+  archetype           Json?
+  riskMap             Json?    @map("risk_map")
+  careerAlignment     Json?    @map("career_alignment")
+  founderReadiness    Json?    @map("founder_readiness")
+  blindSpotHeatmap    Json?    @map("blind_spot_heatmap")
+  skillStrategy       Json?    @map("skill_strategy")
+  indices             Json?
+  recommendations     Json?
+  warnings            Json?
+  validityReport      Json?    @map("validity_report")
+  rawScores           Json?    @map("raw_scores")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("session_results")
+}
+
+model ShareLink {
+  id             String    @id @default(cuid())
+  sessionId      String    @map("session_id")
+  token          String    @unique
+  showRawAnswers Boolean   @default(false) @map("show_raw_answers")
+  expiresAt      DateTime? @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  session AssessmentSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@map("share_links")
+}
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  eventType String   @map("event_type")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventType])
+  @@index([userId])
+  @@map("analytics_events")
+}
